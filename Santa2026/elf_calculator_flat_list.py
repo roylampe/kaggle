@@ -376,3 +376,14 @@ if __name__ == "__main__":
     print(f"\nInstructions ({program_length}):")
     for step in instructions:
         print(step)
+
+    solution_df = pd.DataFrame(columns=["id", "program"])
+    solution_df.loc[len(solution_df)] = [
+        f"scored_{puzzle_id:04d}",
+        json.dumps(instructions, separators=(",", ":")),
+    ]
+    solution_df.to_csv(solution_csv, index=False)
+    print(f"\nSolution saved to {solution_csv}")
+
+    total_end_time = time.perf_counter()
+    print(f"\nTotal time taken: {total_end_time - total_start_time:.2f} seconds")
