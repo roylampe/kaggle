@@ -329,7 +329,7 @@ def create_instructions(nodes):
 def process_iterations(starting_values):
     for val in starting_values:
         add_seed(val)
-    for j in range(1, 4):
+    for j in range(1, 20):
         iteration_start_time = time.perf_counter()
         answers_set = set(answers)
         print(f"\nIteration {j} starting: starting count: {len(answers_set)}")
