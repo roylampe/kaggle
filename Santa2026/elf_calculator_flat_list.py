@@ -168,26 +168,26 @@ def add_node(op: str, op1: int, op2: int, val: int, level: int) -> int:
 
 def process_addition(op1, op2, level):
     value = op1 + op2
-    if value <= value_limit and value >= min_value and value not in answers:
+    if min_value <= value <= value_limit and value not in value_to_id:
         _ = add_node("+", op1, op2, value, level)
 
 
 def process_subtraction(op1, op2, level):
     value = op1 - op2
-    if value <= value_limit and value >= min_value and value not in answers:
+    if min_value <= value <= value_limit and value not in value_to_id:
         _ = add_node("-", op1, op2, value, level)
 
 
 def process_multiplication(op1, op2, level):
     value = op1 * op2
-    if value <= value_limit and value >= min_value and value not in answers:
+    if min_value <= value <= value_limit and value not in value_to_id:
         _ = add_node("*", op1, op2, value, level)
 
 
 def process_division(op1, op2, level):
     if op2 != 0 and op1 % op2 == 0:
         value = op1 // op2
-        if value <= value_limit and value >= min_value and value not in answers and value <= 10:
+        if min_value <= value <= value_limit and value not in value_to_id and value <= 10:
             _ = add_node("/", op1, op2, value, level)
 
 
@@ -201,7 +201,7 @@ def show_values():
 def get_found_targets():
     found_targets = []
     for target in targets:
-        if target in answers and target not in found_targets:
+        if target in value_to_id and target not in found_targets:
             found_targets.append(target)
     return(found_targets)
 
@@ -329,7 +329,7 @@ def create_instructions(nodes):
 def process_iterations(starting_values):
     for val in starting_values:
         add_seed(val)
-    for j in range(1, 20):
+    for j in range(1, 4):
         iteration_start_time = time.perf_counter()
         answers_set = set(answers)
         print(f"\nIteration {j} starting: starting count: {len(answers_set)}")
@@ -339,6 +339,10 @@ def process_iterations(starting_values):
                 process_subtraction(op1, op2, j)
                 process_multiplication(op1, op2, j)
                 process_division(op1, op2, j)
+            found_targets = get_found_targets()
+            if len(found_targets) == len(targets):
+                break
+
         found_targets = get_found_targets()
         iteration_stop_time = time.perf_counter()
         print(f"Iteration {j} completed: ending count: {len(answers)}")
