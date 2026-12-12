@@ -187,7 +187,7 @@ def process_multiplication(op1, op2, level):
 def process_division(op1, op2, level):
     if op2 != 0 and op1 % op2 == 0:
         value = op1 // op2
-        if min_value <= value <= value_limit and value not in value_to_id and value <= 10:
+        if min_value <= value <= value_limit and value not in value_to_id:
             _ = add_node("/", op1, op2, value, level)
 
 
@@ -284,7 +284,7 @@ def get_nodes():
                     new_node_list.append((levels[nid], nid, False))
         all_nodes_processed = all(n[2] for n in new_node_list)
         node_list = new_node_list
-    node_list.sort(key=lambda x: x[0])
+    node_list.sort(key=lambda x: (x[0], x[1]))
     return node_list
 
             
@@ -374,12 +374,12 @@ if __name__ == "__main__":
     nodes = get_nodes()
     print(f"\nNodes ({len(nodes)}):")
     for node in nodes:
-        print(f"Node: {node}")
+        print(f"Node: {node}, {operand1[node[1]]} {operators[node[1]]} {operand2[node[1]]} = {answers[node[1]]}")
     instructions = create_instructions(nodes)
-    program_length = replay(row, instructions)
-    print(f"\nInstructions ({program_length}):")
+    print(f"\nInstructions ({len(instructions)}):")
     for step in instructions:
         print(step)
+    program_length = replay(row, instructions)
 
     solution_df = pd.DataFrame(columns=["id", "program"])
     solution_df.loc[len(solution_df)] = [
