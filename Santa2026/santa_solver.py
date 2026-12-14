@@ -469,6 +469,49 @@ def lns(starting, targets, limit, steps, deadline, rng, beam=60, fanout=10, verb
     return best
 
 
+def polish(starting, targets, limit, steps, deadline, rng, beam=40, fanout=10):
+    """Systematic (non-random) improvement moves on a finished program:
+       1. rewire-and-delete: remove one helper; if everything that used it can be re-derived
+          from the other values with different operand pairs, the program shrinks by one.
+       2. exhaustive 2-for-1: remove every pair of helpers and try to rebuild with ONE new value.
+       Restarts whenever something improves; stops at the deadline or when nothing helps."""
+    import itertools
+    tset = set(targets) - set(starting)
+    cur = prune_steps(tset, steps)
+    improved = True
+    while improved and time.time() < deadline:
+        improved = False
+        helpers = [r for (_, _, _, r) in cur if r not in tset]
+        for h in helpers:                                    # move 1
+            if time.time() > deadline:
+                break
+            root = rebuild_state(starting, targets, limit, cur, {h}, soft=False)
+            if not root.remaining:
+                new = prune_steps(tset, root.steps)
+                if len(new) < len(cur):
+                    cur, improved = new, True
+                    break
+        if improved:
+            continue
+        for h1, h2 in itertools.combinations(helpers, 2):    # move 2
+            if time.time() > deadline:
+                break
+            for soft in (True, False):
+                root = rebuild_state(starting, targets, limit, cur, {h1, h2}, soft=soft)
+                allowed = len(cur) - (len(root.steps) + len(root.remaining)) - 1
+                if allowed < 0:
+                    continue
+                f = beam_from(root, limit, min(deadline, time.time() + 5), beam, fanout, rng, allowed)
+                if f is not None:
+                    new = prune_steps(tset, f.steps)
+                    if len(new) < len(cur):
+                        cur, improved = new, True
+                        break
+            if improved:
+                break
+    return cur
+
+
 # --------------------------------------------------------------------------- program <-> value-space steps
 
 
@@ -539,7 +582,7 @@ def prune_and_allocate(starting, targets, steps, nregs):
 
 def _worker(args):
     """One process: if no start is given, do multi-start (quick beam + short LNS) and keep the best."""
-    starting, targets, limit, steps, seconds, seed, beam, fanout = args
+    starting, targets, limit, steps, seconds, seed, beam, fanout, do_polish = args
     rng = random.Random(seed)
     if np is not None:
         np.random.seed(seed % (2**32))
@@ -547,6 +590,8 @@ def _worker(args):
     deadline = t0 + seconds
     tset = set(targets) - set(starting)
     if steps is not None:
+        if do_polish:   # spend the first 40% of the budget on the systematic moves
+            steps = polish(starting, targets, limit, steps, t0 + 0.4 * seconds, rng)
         return lns(starting, targets, limit, steps, deadline, rng, beam=beam, fanout=fanout)
     best = None
     slice_s = max(8.0, seconds / 4)
@@ -565,7 +610,7 @@ def _worker(args):
     return best
 
 
-def solve_puzzle(row, seconds, beam, fanout, workers=1, warm=None, verbose=True, round_seconds=30):
+def solve_puzzle(row, seconds, beam, fanout, workers=1, warm=None, verbose=True, round_seconds=30, do_polish=False):
     """Quick beam search for a first solution, then rounds of parallel LNS.
     `warm` = an existing register program to start improving from (optional)."""
     import multiprocessing as mp
@@ -581,7 +626,7 @@ def solve_puzzle(row, seconds, beam, fanout, workers=1, warm=None, verbose=True,
     try:
         while time.time() - t0 < seconds:
             span = min(round_seconds, seconds - (time.time() - t0))
-            jobs = [(starting, targets, limit, best_steps, span, seed + i, beam, fanout) for i in range(workers)]
+            jobs = [(starting, targets, limit, best_steps, span, seed + i, beam, fanout, do_polish) for i in range(workers)]
             seed += workers
             res = pool.map(_worker, jobs) if pool else [_worker(jobs[0])]
             for r in res:
@@ -637,14 +682,14 @@ def _valid(row, prog):
 
 def _puzzle_job(args):
     """Run the requested modes on one puzzle and return the best valid program found."""
-    row, known_prog, seconds, beam, fanout, modes = args
+    row, known_prog, seconds, beam, fanout, modes, do_polish = args
     out = {"known": known_prog if _valid(row, known_prog) else None}
     for mode in modes:
         if mode == "warm" and out["known"] is None:
             continue
         try:
             prog = solve_puzzle(row, seconds, beam, fanout, workers=1, verbose=False, round_seconds=seconds,
-                                warm=out["known"] if mode == "warm" else None)
+                                warm=out["known"] if mode == "warm" else None, do_polish=do_polish)
         except Exception as e:  # never let one puzzle kill the whole batch
             print(f"  {row['id']} {mode}: error {e!r}", flush=True)
             prog = None
@@ -680,7 +725,7 @@ def run_batch(a, rows, known):
     write_submission(a.out, order, best)
     print(f"{len(todo)} puzzles to process ({len(done)} already done), modes={modes}, "
           f"{a.seconds}s per mode, {a.jobs} parallel jobs", flush=True)
-    jobs = [(r, best.get(r["id"]), a.seconds, a.beam, a.fanout, modes) for r in todo]
+    jobs = [(r, best.get(r["id"]), a.seconds, a.beam, a.fanout, modes, a.polish) for r in todo]
     t0 = time.time()
     n = improved = saved = 0
     pool = mp.Pool(a.jobs)
@@ -725,6 +770,7 @@ def main():
     ap.add_argument("--workers", type=int, default=1, help="single-puzzle mode: parallel LNS processes")
     ap.add_argument("--warm", action="store_true", help="single-puzzle mode: start from the --compare solution")
     ap.add_argument("--round", type=float, default=30, help="single-puzzle mode: seconds between syncing workers")
+    ap.add_argument("--polish", action="store_true", help="warm runs: first try systematic rewire-delete and 2-for-1 moves")
     ap.add_argument("--compare", help="existing submission csv (id,program): baseline and warm-start source")
     ap.add_argument("--out", default="my_submission.csv")
     a = ap.parse_args()
@@ -744,7 +790,7 @@ def main():
     for r in pick:
         print(f"{r['id']}: {len(json.loads(r['targets']))} targets, start={r['starting_values'][:40]}", flush=True)
         prog = solve_puzzle(r, a.seconds, a.beam, a.fanout, a.workers,
-                            warm=known.get(r["id"]) if a.warm else None, round_seconds=a.round)
+                            warm=known.get(r["id"]) if a.warm else None, round_seconds=a.round, do_polish=a.polish)
         kp = known.get(r["id"])
         if kp is not None:
             print(f"  known best = {len(kp)}")
